@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TU-95 reference preview</title>
+<style>
+  body { margin: 1rem auto; padding: 0 1rem; max-width: 960px; color: #eee; background: #16191d; font: 1rem system-ui; }
+  #player { aspect-ratio: 16 / 9; }
+  body.roll-review { max-width: 625px; }
+  .roll-review #player { aspect-ratio: 5 / 4; }
+  #player > ruffle-player { display: block; width: 100%; height: 100%; }
+</style>
+<h1>TU-95 reference preview</h1>
+<div id="player"></div>
+<p id="status" role="status"></p>
+<script src="https://unpkg.com/@ruffle-rs/ruffle"></script>
+<script type="module">
+  const status = document.querySelector('#status');
+  const previews = {
+    '/remaster': ['TU-95 title remaster', '/title-remaster.swf'],
+    '/aircraft': ['TU-95 vector aircraft', '/vector-aircraft.swf'],
+    '/roll': ['TU-95 stall-roll review', '/roll-review.swf'],
+    '/roll-generated': ['TU-95 generated roll poses', '/generated-roll-review.swf'],
+  };
+  if (location.pathname === '/roll' || location.pathname === '/roll-generated') {
+    document.body.classList.add('roll-review');
+  }
+  const [title, movie] = previews[location.pathname] ?? [document.title, '/game.swf'];
+  if (title !== document.title) {
+    document.title = title;
+    document.querySelector('h1').textContent = document.title;
+  }
+  try {
+    const player = window.RufflePlayer.newest().createPlayer();
+    document.querySelector('#player').append(player);
+    await player.ruffle().load({
+      url: movie,
+      allowNetworking: 'none',
+      scale: 'exactFit',
+      forceScale: true,
+      letterbox: 'off',
+    });
+  } catch (error) {
+    status.textContent = `Preview could not start: ${error.message}`;
+  }
+</script>
+</html>

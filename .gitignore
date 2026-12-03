@@ -1,0 +1,10 @@
+/reference/*
+!/reference/.gitkeep
+/node_modules/
+/dist/
+/coverage/
+/.idea/
+/.vscode/
+*.log
+.DS_Store
+Thumbs.db
