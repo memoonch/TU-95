@@ -321,6 +321,11 @@ class VectorAircraft {
     }
 
     static void rollBitmapTag(ByteArrayOutputStream output, int id, BufferedImage image) throws IOException {
+        jpegAlphaBitmapTag(output, id, image, .89f);
+    }
+
+    static void jpegAlphaBitmapTag(ByteArrayOutputStream output, int id, BufferedImage image, float quality)
+            throws IOException {
         var rgb = new BufferedImage(image.getWidth(), image.getHeight(), BufferedImage.TYPE_INT_RGB);
         var opacity = new ByteArrayOutputStream();
         try (var compressed = new DeflaterOutputStream(opacity)) {
@@ -338,7 +343,7 @@ class VectorAircraft {
         try (var stream = new MemoryCacheImageOutputStream(jpeg)) {
             var options = writer.getDefaultWriteParam();
             options.setCompressionMode(ImageWriteParam.MODE_EXPLICIT);
-            options.setCompressionQuality(.89f);
+            options.setCompressionQuality(quality);
             writer.setOutput(stream);
             writer.write(null, new IIOImage(rgb, null, null), options);
         } finally {

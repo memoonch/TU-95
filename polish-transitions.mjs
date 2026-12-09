@@ -48,17 +48,6 @@ while (offset < movie.length) {
     const transparentPixels = deflateSync(Buffer.alloc(670 * 450 * 4));
     parts.push(tag(36, Buffer.concat([frame, transparentPixels])));
     edits.add('frame');
-  } else if (code === 2 && id === 488) {
-    // Convert the solid RGB fill to translucent RGBA. Keep the edges and tween.
-    const style = 2 + rectLength(body[2]);
-    if (!body.subarray(style, style + 6).equals(Buffer.from([1, 0, 0, 0, 0, 0]))) {
-      throw new Error('Unexpected fill or line styles in transition shape 488.');
-    }
-    const fill = Buffer.from([22, 46, 65, 48]);
-    parts.push(tag(32, Buffer.concat([
-      body.subarray(0, style + 2), fill, body.subarray(style + 5),
-    ])));
-    edits.add('wipe');
   } else if (code === 9 && body.equals(Buffer.from([0, 0, 0]))) {
     // The preloader and any empty frames use this stage color.
     parts.push(tag(9, Buffer.from([18, 33, 48])));
@@ -68,8 +57,8 @@ while (offset < movie.length) {
   }
 }
 
-if (edits.size !== 3) {
-  throw new Error(`Expected three visual edits, found ${[...edits].join(', ')}.`);
+if (edits.size !== 2) {
+  throw new Error(`Expected two visual edits, found ${[...edits].join(', ')}.`);
 }
 
 const patched = Buffer.concat(parts);

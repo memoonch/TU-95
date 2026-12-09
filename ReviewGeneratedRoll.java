@@ -94,19 +94,7 @@ class ReviewGeneratedRoll {
         VectorAircraft.tag(movie, 9, new byte[]{0x26, 0x3c, 0x50});
 
         for (int i = 0; i < POSES; i++) {
-            int left = i % GRID * sheet.getWidth() / GRID;
-            int right = (i % GRID + 1) * sheet.getWidth() / GRID;
-            int top = i / GRID * sheet.getHeight() / GRID;
-            int bottom = (i / GRID + 1) * sheet.getHeight() / GRID;
-            var cell = sheet.getSubimage(left, top, right - left, bottom - top);
-            if (Math.abs(i - DORSAL_POSE) <= 1) {
-                int column = i - DORSAL_POSE + 1;
-                int start = column * dorsal.getWidth() / 3;
-                int end = (column + 1) * dorsal.getWidth() / 3;
-                cell = dorsal.getSubimage(start, 0, end - start, dorsal.getHeight());
-            }
-            var bounds = VectorAircraft.visibleBounds(cell);
-            var sprite = cell.getSubimage(bounds.left(), bounds.top(), bounds.width(), bounds.height());
+            var sprite = poseArtwork(sheet, dorsal, i);
             double scale = DISPLAY_WIDTH / (double)sprite.getWidth();
             int y = (int)Math.round(AXIS_Y - fuselageAxis(sprite) * scale);
             int height = (int)Math.ceil(sprite.getHeight() * scale);
@@ -134,5 +122,22 @@ class ReviewGeneratedRoll {
             movie.writeTo(compressed);
         }
         Files.write(reference.resolve("generated-roll-review.swf"), result.toByteArray());
+    }
+
+    static java.awt.image.BufferedImage poseArtwork(java.awt.image.BufferedImage sheet,
+            java.awt.image.BufferedImage dorsal, int pose) throws IOException {
+        int left = pose % GRID * sheet.getWidth() / GRID;
+        int right = (pose % GRID + 1) * sheet.getWidth() / GRID;
+        int top = pose / GRID * sheet.getHeight() / GRID;
+        int bottom = (pose / GRID + 1) * sheet.getHeight() / GRID;
+        var cell = sheet.getSubimage(left, top, right - left, bottom - top);
+        if (Math.abs(pose - DORSAL_POSE) <= 1) {
+            int column = pose - DORSAL_POSE + 1;
+            int start = column * dorsal.getWidth() / 3;
+            int end = (column + 1) * dorsal.getWidth() / 3;
+            cell = dorsal.getSubimage(start, 0, end - start, dorsal.getHeight());
+        }
+        var bounds = VectorAircraft.visibleBounds(cell);
+        return cell.getSubimage(bounds.left(), bounds.top(), bounds.width(), bounds.height());
     }
 }

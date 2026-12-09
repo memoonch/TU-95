@@ -20,8 +20,8 @@ title and tutorial screens share. The source artwork is `reference/title-art.png
 `reference/title-slot.png` is sized for the original bitmap slot so the
 16:9 preview displays the replacement in its intended proportions.
 
-The presentation pass makes frame bitmap 213 transparent, gives wipe shape 488
-a translucent navy fill, and sets the stage background to navy. Rebuild it from
+The presentation pass makes frame bitmap 213 transparent and sets the stage
+background to navy. Button transitions use the original black wipe. Rebuild it from
 the title-only copy with
 `node polish-transitions.mjs reference/title-before-polish.swf reference/title-remaster.swf`.
 
@@ -34,16 +34,35 @@ with JDK 25 and the JPEXS image export.
 java VectorAircraft.java reference/title-remaster.swf reference/decompiled/images reference/vector-aircraft.swf reference/tu95-selected-aircraft.png assets/aircraft/tu95-side-game-hd.png reference/tu95-roll-views.png reference/tu95-bank-views.png reference/tu95-hd-roll-poses
 node install-generated-roll.mjs
 $classes = Join-Path ([IO.Path]::GetTempPath()) ('tu95-airport-' + [guid]::NewGuid())
-javac -d $classes VectorAircraft.java InstallAirportImage.java
+javac -d $classes VectorAircraft.java InstallAirportImage.java CockpitGauges.java CockpitRadar.java CockpitTutorial.java CockpitFlaps.java CockpitHudPolish.java RefuelingArt.java StormArt.java CountermeasureArt.java ParatrooperArt.java TargetAirfieldArt.java AlternateAircraftArt.java ReviewGeneratedRoll.java
 java -cp $classes InstallAirportImage
+```
+
+## Export the optimized 960 × 540 SWF
+
+Build the game artwork first, then run the release optimizer with the local
+FFDec installation. It removes unreferenced bitmap definitions, shares identical
+aircraft pose images, and compresses selected textures while retaining their
+original dimensions and transparency.
+
+```powershell
+node resize-stage.mjs
+$ffdec = 'C:/Program Files (x86)/FFDec'
+$classes = Join-Path ([IO.Path]::GetTempPath()) ('tu95-release-' + [guid]::NewGuid())
+javac -cp "$ffdec/ffdec.jar;$ffdec/lib/*" -d $classes *.java tools/OptimizeSwf.java
+java -cp "$classes;$ffdec/ffdec.jar;$ffdec/lib/*" OptimizeSwf reference/TU-95-960x540.swf reference/TU-95-960x540.swf
 ```
 
 The selected silver artwork is fitted to the visible dimensions of the 48
 regular side-view poses and encoded as eight shared lossless images at three
 times the original pixel density. The bitmap fills scale down to the original
 game coordinates. The installer replaces the 73 stall-roll drawings with the
-generated roll preview poses while retaining the game timeline. The remaining 39 alternate
-poses use vectors traced from the original artwork.
+generated roll preview poses while retaining the game timeline. The first
+10 alternate poses use the same silver aircraft artwork registered to the
+original frames. The 29 tumble poses reuse the remastered side and roll art.
+The original frames guide their position and angle. Run
+`node review-effects.mjs touchdown` for the standalone
+[ground impact preview](http://127.0.0.1:8765/touchdown).
 
 Run `node review-roll.mjs` to extract the actual roll frames into a looping
 [review preview](http://127.0.0.1:8765/roll). The gameplay SWF retains its
@@ -127,3 +146,23 @@ The landing gear uses `assets/aircraft/landing-wheel.png` for the nose and main
 tires, as well as the detached wheel. The installer draws the struts and
 fits the tires in the original gear sprite coordinates so the contact line
 and retraction frames stay aligned.
+
+The speed and altitude gauges use matte dial faces, crisp tick marks, amber
+needle tips, and high-contrast numeric readouts. Their original timelines and
+live value bindings drive the updated artwork.
+
+The radar uses a matte green display with a fixed grid and refreshed aircraft,
+airport, and landing markers. The original marker positions, clipping, and
+tracking logic drive the new display.
+
+The two smaller instruments match the matte faces of the main gauges. The
+small dial needle and the moving flight-path guides use their original pivots,
+mask, and animation frames.
+
+The tutorial card uses a matte panel, a two-frame instructor portrait at
+`assets/cockpit/instructor.png`, and refreshed captions and arrow keys. The
+caption wording and tutorial timeline come from the original game.
+
+The generated left cockpit housing is registered to the original panel in
+`assets/cockpit/housing.png`. The flap indicator reuses one frame behind the
+Take Off, Normal, and Land diagrams and keeps the original state selection.

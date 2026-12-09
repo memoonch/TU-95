@@ -39,12 +39,27 @@ class InstallAirportImage {
     private static final int PINE_BITMAP = 544;
     private static final int ACCESS_ROAD_BITMAP = 541;
     private static final int STAIRS_BITMAP = 1015;
+    private static final int BUTTON_WIPE_SHAPE = 488;
     private static final int AIRPORT_STRIP_BITMAP = 537;
     private static final int FIRST_VEHICLE_SHAPE = 2502;
     private static final int FIRST_VEHICLE_BITMAP = 2506;
     private static final int FIRST_TERRAIN_BITMAP = 2510;
     private static final List<Integer> TERRAIN_SHAPES = List.of(543, 550, 552);
     private static final int WHEEL_BITMAP = 2513;
+    private static final int EXHAUST_SHAPE = 75;
+    private static final int RUNWAY_DUST_SHAPE = 93;
+    private static final int EXHAUST_BITMAP = 2597;
+    private static final int RUNWAY_DUST_BITMAP = 2598;
+    private static final int DAMAGE_SMOKE_SHAPE = 99;
+    private static final int DAMAGE_SMOKE_SPRITE = 101;
+    private static final int DAMAGE_SMOKE_PARTICLE = 100;
+    private static final int DAMAGE_SMOKE_BITMAP = 2599;
+    private static final int FIRST_DAMAGE_FLAME_SHAPE = 257;
+    private static final int LAST_DAMAGE_FLAME_SHAPE = 260;
+    private static final int DAMAGE_FLAME_BITMAP = 2860;
+    private static final int CRASH_FLASH_BITMAP = 125;
+    private static final int CRASH_WRECK_SHAPE = 698;
+    private static final int CRASH_WRECK_BITMAP = 2966;
     private static final int WHEEL_SHAPE = 243;
     private static final int GEAR_BITMAP = 562;
     private static final int GEAR_SHAPE = 563;
@@ -156,6 +171,8 @@ class InstallAirportImage {
         for (int y = 0; y < image.getHeight(); y++) {
             for (int x = 0; x < image.getWidth(); x++) {
                 int pixel = original.getRGB(x / density, y / density);
+                // The old blank sidewall can enter the viewport by itself before the road is visible.
+                if (x >= 137 * density && y < 115 * density) pixel = 0;
                 if (y >= 114 * density && x < 32 * density) {
                     if (pixel == 0xff778483) {
                         // Sample the unmarked asphalt above the runway stripe, rotated along the road.
@@ -198,14 +215,14 @@ class InstallAirportImage {
         return color;
     }
 
-    static void resizeBackgroundMatrix(byte[] shape, int start) throws IOException {
+    static void resizeBitmapMatrix(byte[] shape, int start, int density) throws IOException {
         int bit = start * 8;
         if (VectorAircraft.signedBits(shape, bit++, 1) == 0) throw new IOException("Missing scenery bitmap scale");
         int width = VectorAircraft.signedBits(shape, bit, 5) & 31;
         bit += 5;
         for (int component = 0; component < 2; component++) {
             int value = VectorAircraft.signedBits(shape, bit, width);
-            VectorAircraft.setBits(shape, bit, width, Math.round(value / (float) BACKGROUND_DENSITY));
+            VectorAircraft.setBits(shape, bit, width, Math.round(value / (float) density));
             bit += width;
         }
         if (VectorAircraft.signedBits(shape, bit, 1) != 0) throw new IOException("Unexpected scenery bitmap rotation");
@@ -219,7 +236,7 @@ class InstallAirportImage {
                 throw new IOException("Unexpected bitmap fill in scenery shape " + original.id());
             }
             shape[offset] = 0x41;
-            resizeBackgroundMatrix(shape, offset + 3);
+            resizeBitmapMatrix(shape, offset + 3, BACKGROUND_DENSITY);
         }
         return shape;
     }
@@ -301,6 +318,85 @@ class InstallAirportImage {
         try (var stream = new InflaterInputStream(new ByteArrayInputStream(file, 8, file.length - 8))) {
             return stream.readAllBytes();
         }
+    }
+
+    static BufferedImage effectArt(String name) throws IOException {
+        var image = ImageIO.read(Path.of("assets/effects", name + ".png").toFile());
+        if (image == null || !image.getColorModel().hasAlpha()) {
+            throw new IOException("Missing transparent effect artwork for " + name);
+        }
+        return image;
+    }
+
+    static byte[] damageSmokeTimeline(Tag sprite) throws IOException {
+        var timeline = new ByteArrayOutputStream();
+        timeline.write(sprite.body(), 0, 4);
+        int changed = 0;
+        for (var entry : readTags(sprite.body(), 4)) {
+            byte[] body = entry.body();
+            if (entry.code() != PLACE_OBJECT || body.length < 25 || (body[0] & 14) != 14
+                    || VectorAircraft.u16(body, 3) != DAMAGE_SMOKE_PARTICLE) {
+                timeline.write(entry.encoded());
+                continue;
+            }
+            // The original color transform subtracted 169 alpha levels. Apply opacity
+            // through the new artwork and keep the original clip-driven fade.
+            int color = 14 * 8;
+            if ((VectorAircraft.signedBits(body, color, 6) & 63) != 0x3a) {
+                throw new IOException("Unexpected damage smoke color transform");
+            }
+            for (int channel = 0; channel < 4; channel++) {
+                VectorAircraft.setBits(body, color + 6 + channel * 10, 10, 256);
+            }
+            VectorAircraft.setBits(body, color + 6 + 7 * 10, 10, 0);
+            VectorAircraft.tag(timeline, entry.code(), body);
+            changed++;
+        }
+        if (changed != 1) throw new IOException("Missing damage smoke placement");
+        return timeline.toByteArray();
+    }
+
+    private static BufferedImage crashWreck(VectorAircraft.Bounds bounds) {
+        int width = (int)Math.ceil(bounds.width() / 20.0);
+        int height = (int)Math.ceil(bounds.height() / 20.0);
+        var image = new BufferedImage(width * 4, height * 4, BufferedImage.TYPE_INT_ARGB);
+        var g = image.createGraphics();
+        try {
+            g.scale(4, 4);
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            var random = new java.util.Random(698);
+            // Feather the soot into the runway, with more residue underneath the main wreckage.
+            for (int i = 0; i < 420; i++) {
+                double x = 5 + random.nextDouble() * (width - 10);
+                double weight = Math.sin(Math.PI * x / width);
+                double y = 20 + (random.nextDouble() - .5) * (3 + weight * 10);
+                double radius = 1 + random.nextDouble() * 6 * weight;
+                g.setColor(new Color(34, 30, 26, 10 + (int)(weight * 30)));
+                g.fill(new java.awt.geom.Ellipse2D.Double(x - radius, y - 1.5, radius * 2, 3));
+            }
+            for (int i = 0; i < 44; i++) {
+                double x = 13 + random.nextDouble() * (width - 30);
+                double y = 17 + random.nextDouble() * 6;
+                double length = 2 + random.nextDouble() * (i < 11 ? 19 : 5);
+                double rise = 1 + random.nextDouble() * (i < 11 ? 11 : 4);
+                var fragment = new Path2D.Double();
+                fragment.moveTo(x, y);
+                fragment.lineTo(x + length * .27, y - rise);
+                fragment.lineTo(x + length * .7, y - rise * .72);
+                fragment.lineTo(x + length, y - 1);
+                fragment.lineTo(x + length * .87, y + 1);
+                fragment.closePath();
+                g.setPaint(new java.awt.GradientPaint(0, (float)(y - rise), new Color(116, 114, 101),
+                    0, (float)(y + 1), new Color(39, 37, 33)));
+                g.fill(fragment);
+                g.setColor(new Color(160, 149, 129, 155));
+                g.setStroke(new BasicStroke(.38f));
+                g.draw(new Line2D.Double(x + length * .27, y - rise, x + length * .7, y - rise * .72));
+            }
+        } finally {
+            g.dispose();
+        }
+        return image;
     }
 
     static void putTexture(ByteArrayOutputStream movie, int shapeId, int bitmapId,
@@ -502,6 +598,30 @@ class InstallAirportImage {
         return body.toByteArray();
     }
 
+    private static boolean putTerrainBehindRunways(ByteArrayOutputStream movie, Tag record, int frame)
+            throws IOException {
+        if ((frame != 20 && frame != 22) || record.code() != PLACE_OBJECT
+                || (record.body()[0] & 2) == 0) return false;
+        byte[] body = record.body();
+        int child = VectorAircraft.u16(body, 3);
+        int depth = VectorAircraft.u16(body, 1);
+        // Both missions remove these same four depths on exit. Reorder the
+        // placements while retaining the instances, transforms and clip actions.
+        int reordered = switch (depth) {
+            case 22 -> child == 539 ? 26 : depth;
+            case 24 -> child == 540 ? 31 : depth;
+            case 26 -> child == 556 ? 22 : depth;
+            case 31 -> child == 556 ? 24 : depth;
+            default -> depth;
+        };
+        if (reordered == depth) return false;
+        byte[] placement = body.clone();
+        placement[1] = (byte) reordered;
+        placement[2] = (byte)(reordered >>> 8);
+        VectorAircraft.tag(movie, PLACE_OBJECT, placement);
+        return true;
+    }
+
     public static void main(String[] args) throws IOException {
         var game = Path.of("reference/vector-aircraft.swf");
         var art = ImageIO.read(Path.of("assets/airport/runway-and-grass.png").toFile());
@@ -514,6 +634,14 @@ class InstallAirportImage {
         var dirt = ImageIO.read(Path.of("assets/airport/dirt-track.jpg").toFile());
         if (dirt == null) throw new IOException("Missing dirt track texture");
         var wheel = ImageIO.read(Path.of("assets/aircraft/landing-wheel.png").toFile());
+        var exhaust = effectArt("engine-exhaust");
+        var runwayDust = effectArt("runway-dust");
+        var damageSmoke = effectArt("damage-smoke");
+        var damageFlame = effectArt("countermeasure-flare");
+        var crashFlash = effectArt("crash-burst");
+        if (crashFlash.getWidth() != 500 || crashFlash.getHeight() != 500) {
+            throw new IOException("Expected the original 500 × 500 crash flash bitmap slot");
+        }
         if (wheel == null) throw new IOException("Missing landing wheel image");
         var gear = landingGear(wheel);
         var looseWheel = texture(wheel, 0, wheel.getHeight(), 6 * GEAR_DENSITY, 6 * GEAR_DENSITY);
@@ -557,10 +685,20 @@ class InstallAirportImage {
         var sceneryBitmaps = Map.of(HILLS_BITMAP, hills, CLOUD_BITMAP, cloud, TREE_BITMAP, tree,
             PINE_BITMAP, pine, ACCESS_ROAD_BITMAP, road, STAIRS_BITMAP, stairs);
         byte[] source = decompress(Files.readAllBytes(Path.of("reference/game.swf")));
+        var sourceTags = readTags(source, VectorAircraft.rectLength(source[0]) + 4);
+        var tutorial = new CockpitTutorial(sourceTags);
+        var hudPolish = new CockpitHudPolish(sourceTags);
+        var refueling = new RefuelingArt(sourceTags);
+        var storm = new StormArt(sourceTags);
+        var countermeasures = new CountermeasureArt(sourceTags);
+        var paratroopers = new ParatrooperArt();
+        var targetAirfield = new TargetAirfieldArt();
+        var alternateAircraft = new AlternateAircraftArt(sourceTags);
         var backgrounds = new HashMap<Integer, Tag>();
         var terrain = new HashMap<Integer, Tag>();
         Tag originalGearShape = null;
-        for (Tag record : readTags(source, VectorAircraft.rectLength(source[0]) + 4)) {
+        Tag originalButtonWipe = null;
+        for (Tag record : sourceTags) {
             if ((record.code() == 2 || record.code() == 22) && BACKGROUND_FILLS.containsKey(record.id())) {
                 backgrounds.put(record.id(), record);
             }
@@ -568,9 +706,11 @@ class InstallAirportImage {
                 terrain.put(record.id(), record);
             }
             if (record.code() == 2 && record.id() == GEAR_SHAPE) originalGearShape = record;
+            if (record.code() == 2 && record.id() == BUTTON_WIPE_SHAPE) originalButtonWipe = record;
         }
         if (backgrounds.size() != BACKGROUND_FILLS.size()) throw new IOException("Missing original scenery shapes");
         if (originalGearShape == null) throw new IOException("Missing original landing gear shape");
+        if (originalButtonWipe == null) throw new IOException("Missing original black button transition");
         byte[] file = Files.readAllBytes(game);
         byte[] original = decompress(file);
         int offset = VectorAircraft.rectLength(original[0]) + 4;
@@ -581,9 +721,77 @@ class InstallAirportImage {
         int sceneryEdits = 0;
         int terrainEdits = 0;
         int gearEdits = 0;
+        int effectEdits = 0;
+        int cockpitEdits = 0;
+        int radarEdits = 0;
+        int frame = 1;
         boolean installedStrip = false;
         for (Tag record : readTags(original, offset)) {
             int id = record.id();
+            int currentFrame = frame;
+            if (record.code() == SHOW_FRAME) frame++;
+            if (putTerrainBehindRunways(movie, record, currentFrame)) continue;
+            if ((record.code() == 2 || record.code() == 32) && id == BUTTON_WIPE_SHAPE) {
+                movie.write(originalButtonWipe.encoded());
+                continue;
+            }
+            if (refueling.install(movie, record)) continue;
+            if (storm.install(movie, record)) continue;
+            if (countermeasures.install(movie, record, currentFrame)) continue;
+            if (paratroopers.install(movie, record)) continue;
+            if (targetAirfield.install(movie, record, currentFrame)) continue;
+            if (alternateAircraft.install(movie, record)) continue;
+            if (record.code() == 39 && id == DAMAGE_SMOKE_SPRITE) {
+                VectorAircraft.tag(movie, 39, damageSmokeTimeline(record));
+                effectEdits++;
+                continue;
+            }
+            if (record.code() == 36 && id == CRASH_WRECK_BITMAP) continue;
+            if ((record.code() == 2 || record.code() == 32) && id == CRASH_WRECK_SHAPE) {
+                var bounds = VectorAircraft.shapeBounds(record.body());
+                putTexture(movie, id, CRASH_WRECK_BITMAP, crashWreck(bounds), bounds);
+                effectEdits++;
+                continue;
+            }
+            if (record.code() == 36 && (id == EXHAUST_BITMAP || id == RUNWAY_DUST_BITMAP
+                    || id == DAMAGE_SMOKE_BITMAP || id == DAMAGE_FLAME_BITMAP)) continue;
+            if ((record.code() == 35 || record.code() == 36) && id == CRASH_FLASH_BITMAP) {
+                VectorAircraft.bitmapTag(movie, id, crashFlash);
+                effectEdits++;
+                continue;
+            }
+            if ((record.code() == 2 || record.code() == 22 || record.code() == 32)
+                    && (id == EXHAUST_SHAPE || id == RUNWAY_DUST_SHAPE || id == DAMAGE_SMOKE_SHAPE
+                    || id >= FIRST_DAMAGE_FLAME_SHAPE && id <= LAST_DAMAGE_FLAME_SHAPE)) {
+                var bounds = VectorAircraft.shapeBounds(record.body());
+                switch (id) {
+                    case EXHAUST_SHAPE -> putTexture(movie, id, EXHAUST_BITMAP, exhaust, bounds);
+                    case RUNWAY_DUST_SHAPE -> putTexture(movie, id, RUNWAY_DUST_BITMAP, runwayDust, bounds);
+                    case DAMAGE_SMOKE_SHAPE -> putTexture(movie, id, DAMAGE_SMOKE_BITMAP, damageSmoke, bounds);
+                    case FIRST_DAMAGE_FLAME_SHAPE -> putTexture(movie, id, DAMAGE_FLAME_BITMAP, damageFlame, bounds);
+                    default -> putTextureShape(movie, id, DAMAGE_FLAME_BITMAP, damageFlame, bounds);
+                }
+                effectEdits++;
+                continue;
+            }
+            if (hudPolish.installTitle(movie, record, currentFrame)) continue;
+            if (hudPolish.installControls(movie, record, currentFrame)) continue;
+            if (hudPolish.installBriefing(movie, record, currentFrame)) continue;
+            if (hudPolish.installResults(movie, record, currentFrame)) continue;
+            if (hudPolish.installSuccess(movie, record, currentFrame)) continue;
+            if (hudPolish.install(movie, record)) continue;
+            if (tutorial.install(movie, record)) continue;
+            if (CockpitFlaps.install(movie, record)) continue;
+            if (record.code() == 36 && CockpitGauges.isBitmap(id)) continue;
+            if (record.code() == 36 && CockpitRadar.isBitmap(id)) continue;
+            if (CockpitGauges.install(movie, record)) {
+                cockpitEdits++;
+                continue;
+            }
+            if (CockpitRadar.install(movie, record)) {
+                radarEdits++;
+                continue;
+            }
             if (record.code() == 36 && id == WHEEL_BITMAP) continue;
             if ((record.code() == 2 || record.code() == 32) && id == WHEEL_SHAPE) {
                 putTexture(movie, WHEEL_SHAPE, WHEEL_BITMAP, looseWheel, VectorAircraft.shapeBounds(record.body()));
@@ -669,13 +877,26 @@ class InstallAirportImage {
                         new VectorAircraft.Bounds(0, 0, vehicle.width() * 20, vehicle.height() * 20));
                 }
             }
-            VectorAircraft.tag(movie, 39, putOverlay(record, id == 536 ? GRASS_SHAPE : RUNWAY_SHAPE));
+            byte[] renovated = putOverlay(record, id == 536 ? GRASS_SHAPE : RUNWAY_SHAPE);
+            VectorAircraft.tag(movie, 39, renovated);
+            if (id == 539) targetAirfield.writeAirport(movie, renovated);
             installed++;
         }
         if (installed != 3 || !installedStrip) throw new IOException("Missing airport strip or ground sprite");
         if (towerEdits != 2) throw new IOException("Missing control tower definitions");
         if (terrainEdits != TERRAIN_SHAPES.size()) throw new IOException("Missing curved terrain definitions");
         if (gearEdits != 3) throw new IOException("Missing landing gear definitions");
+        if (effectEdits != 10) throw new IOException("Missing aircraft effect definitions");
+        if (cockpitEdits != 13) throw new IOException("Missing cockpit gauge definitions");
+        if (radarEdits != 8) throw new IOException("Missing radar screen or marker definitions");
+        tutorial.verify();
+        hudPolish.verify();
+        refueling.verify();
+        storm.verify();
+        countermeasures.verify();
+        paratroopers.verify();
+        targetAirfield.verify();
+        alternateAircraft.verify();
         if (sceneryEdits != sceneryBitmaps.size() + BACKGROUND_FILLS.size()) {
             throw new IOException("Missing scenery definitions");
         }

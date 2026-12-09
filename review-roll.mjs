@@ -19,6 +19,7 @@ function* tags(data, offset) {
 }
 
 const source = await readFile(new URL('reference/vector-aircraft.swf', import.meta.url));
+const alternate = process.argv[2] === 'alternate';
 assert.equal(source.toString('ascii', 0, 3), 'CWS');
 const movie = inflateSync(source.subarray(8));
 const rateOffset = Math.ceil((5 + 4 * (movie[0] >> 3)) / 8);
@@ -27,12 +28,18 @@ let roll;
 for (const tag of tags(movie, rateOffset + 4)) {
   if (![2, 32, 35, 36, 39].includes(tag.code)) continue;
   const id = tag.body.readUInt16LE();
+  if (alternate) {
+    if ((tag.code === 36 && id >= 2911 && id <= 2920)
+        || (tag.code === 2 && id >= 763 && id <= 781 && id % 2 === 1)) definitions.push(tag.raw);
+    if (tag.code === 39 && id === 782) roll = tag.body;
+    continue;
+  }
   if ((tag.code === 35 && id >= 2100 && id <= 2172) ||
       (tag.code === 36 && id >= 2400 && id <= 2472)) definitions.push(tag.raw);
   if ((tag.code === 2 || tag.code === 32) && id >= 285 && id <= 429 && id % 2 === 1) definitions.push(tag.raw);
   if (tag.code === 39 && id === 430) roll = tag.body;
 }
-assert(definitions.length >= 146);
+assert(alternate ? definitions.length === 20 : definitions.length >= 146);
 assert(roll);
 const timeline = [...tags(roll, 4)];
 const displayFrames = roll.readUInt16LE(2) - 1;
@@ -56,4 +63,5 @@ const blueBackground = Buffer.from([0x43, 0x02, 0x26, 0x3c, 0x50]);
 const data = Buffer.concat([stage, blueBackground, ...definitions, ...visibleTimeline, Buffer.alloc(2)]);
 const header = Buffer.from(source.subarray(0, 8));
 header.writeUInt32LE(data.length + 8, 4);
-await writeFile(new URL('reference/roll-review.swf', import.meta.url), Buffer.concat([header, deflateSync(data)]));
+await writeFile(new URL(alternate ? 'reference/alternate-review.swf' : 'reference/roll-review.swf', import.meta.url),
+  Buffer.concat([header, deflateSync(data)]));
