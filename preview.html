@@ -5,13 +5,68 @@
 <title>TU-95 reference preview</title>
 <style>
   body { margin: 1rem auto; padding: 0 1rem; max-width: 960px; color: #eee; background: #16191d; font: 1rem system-ui; }
-  #player { aspect-ratio: 16 / 9; }
+  #player { position: relative; aspect-ratio: 16 / 9; }
+  .preloader {
+    position: absolute;
+    z-index: 1;
+    inset: 0;
+    display: grid;
+    align-items: end;
+    justify-items: center;
+    background: linear-gradient(0deg, #080506e6, transparent 46%),
+      #121011 url('/title-background.png') center / 100% 100% no-repeat;
+  }
+  .preloader[hidden] { display: none; }
+  .preloader-meter {
+    display: grid;
+    width: min(54%, 24rem);
+    gap: .5rem;
+    margin-bottom: 5%;
+    text-align: center;
+    color: #fff0ef;
+    font: 600 clamp(.75rem, 2vw, 1rem) system-ui;
+    font-variant-numeric: tabular-nums;
+    text-shadow: 0 1px 3px #090507;
+  }
+  .preloader progress {
+    appearance: none;
+    width: 100%;
+    height: .375rem;
+    border: 0;
+    border-radius: 1rem;
+    overflow: hidden;
+    color: #dc3039;
+    background: #0b090a;
+    box-shadow: 0 0 0 1px #a4484c;
+  }
+  .preloader progress::-webkit-progress-bar { background: #0b090a; }
+  .preloader progress::-webkit-progress-value { background: #dc3039; }
+  .preloader progress::-moz-progress-bar { background: #dc3039; }
   body.roll-review { max-width: 625px; }
   .roll-review #player { aspect-ratio: 5 / 4; }
   #player > ruffle-player { display: block; width: 100%; height: 100%; }
+  body.native-preview { padding-inline: 0; }
+  .native-preview #player > ruffle-player { position: relative; }
+  .native-preview h1, .native-preview #status { padding-inline: 1rem; }
+  .effect-labels { display: grid; gap: 0.5rem; margin: 0.75rem 0; text-align: center; }
+  .effect-labels[hidden] { display: none; }
+  .effect-labels div { display: flex; justify-content: space-around; gap: 0.5rem; }
 </style>
 <h1>TU-95 reference preview</h1>
-<div id="player"></div>
+<section class="effect-labels" aria-label="Effect positions" hidden>
+  <div><span>Engine exhaust</span><span>Runway dust</span><span>Damage smoke</span></div>
+  <div><span>Flame plume</span><span>Crash burst</span></div>
+</section>
+<p class="refueling-note" hidden>Looping preview of the tanker, hose extension, and drogue movement.</p>
+<p class="countermeasures-note" hidden>Launch inset and ground launcher on the left. Missile trail and flares on the right.</p>
+<div id="player">
+  <div class="preloader" hidden>
+    <div class="preloader-meter">
+      <span id="load-percent" aria-hidden="true">0%</span>
+      <progress id="load-progress" max="100" value="0" aria-label="Game loading"></progress>
+    </div>
+  </div>
+</div>
 <p id="status" role="status"></p>
 <script src="https://unpkg.com/@ruffle-rs/ruffle"></script>
 <script type="module">
@@ -19,28 +74,100 @@
   const previews = {
     '/remaster': ['TU-95 title remaster', '/title-remaster.swf'],
     '/aircraft': ['TU-95 vector aircraft', '/vector-aircraft.swf'],
+    '/native-960': ['TU-95 native 960 × 540', '/TU-95-960x540.swf'],
+    '/original-hud': ['TU-95 original with remastered HUD', '/TU-95-original-hud-960x540.swf'],
     '/roll': ['TU-95 stall-roll review', '/roll-review.swf'],
+    '/tumble': ['TU-95 tumble review', '/tumble-review.swf'],
+    '/alternate-poses': ['TU-95 alternate aircraft poses', '/alternate-review.swf'],
+    '/touchdown': ['TU-95 touchdown and ground impact', '/touchdown-review.swf'],
+    '/roll-first-hd': ['TU-95 first HD roll preview', '/first-hd-roll-review.swf'],
     '/roll-generated': ['TU-95 generated roll poses', '/generated-roll-review.swf'],
+    '/effects': ['TU-95 effects review', '/effects-review.swf'],
+    '/refueling': ['TU-95 refueling review', '/refueling-review.swf'],
+    '/storm': ['TU-95 storm review', '/storm-review.swf'],
+    '/countermeasures': ['TU-95 missile and flare review', '/countermeasures-review.swf'],
+    '/paratroopers': ['TU-95 paratrooper and drop-zone review', '/paratroopers-review.swf'],
+    '/target-airfield': ['TU-95 target airfield and impact review', '/target-airfield-review.swf'],
+    '/campaign-ending': ['TU-95 campaign ending review', '/campaign-review.swf'],
   };
-  if (location.pathname === '/roll' || location.pathname === '/roll-generated') {
+  if (location.pathname === '/effects') {
+    document.querySelector('.effect-labels').hidden = false;
+  }
+  if (location.pathname === '/refueling') document.querySelector('.refueling-note').hidden = false;
+  if (location.pathname === '/countermeasures') document.querySelector('.countermeasures-note').hidden = false;
+  const nativePreview = ['/native-960', '/original-hud'].includes(location.pathname);
+  if (nativePreview) document.body.classList.add('native-preview');
+  if (['/roll', '/roll-first-hd', '/roll-generated', '/alternate-poses', '/tumble'].includes(location.pathname)) {
     document.body.classList.add('roll-review');
   }
   const [title, movie] = previews[location.pathname] ?? [document.title, '/game.swf'];
+  const preloader = document.querySelector('.preloader');
+  const meter = document.querySelector('#load-progress');
+  const percent = document.querySelector('#load-percent');
+  function showProgress(value) {
+    meter.value = value;
+    percent.textContent = `${value}%`;
+  }
+
+  async function loadMovie(url) {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`Game request failed (${response.status})`);
+    const size = Number(response.headers.get('Content-Length'));
+    if (!response.body || size <= 0 || response.headers.has('Content-Encoding')) {
+      meter.removeAttribute('value');
+      return new Uint8Array(await response.arrayBuffer());
+    }
+    const reader = response.body.getReader();
+    const data = new Uint8Array(size);
+    let received = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      data.set(value, received);
+      received += value.length;
+      showProgress(Math.min(99, Math.floor(received * 100 / size)));
+    }
+    if (received !== size) throw new Error('Incomplete game download');
+    return data;
+  }
   if (title !== document.title) {
     document.title = title;
     document.querySelector('h1').textContent = document.title;
   }
   try {
+    preloader.hidden = !nativePreview;
     const player = window.RufflePlayer.newest().createPlayer();
-    document.querySelector('#player').append(player);
+    const host = document.querySelector('#player');
+    host.append(player);
+    if (nativePreview) {
+      // Avoid compositing the windowed game between device pixels.
+      const alignPlayer = () => {
+        const { left, top } = host.getBoundingClientRect();
+        const density = window.devicePixelRatio;
+        const snap = value => Math.round(value * density) / density - value;
+        player.style.left = `${snap(left)}px`;
+        player.style.top = `${snap(top)}px`;
+      };
+      alignPlayer();
+      new ResizeObserver(alignPlayer).observe(host);
+      window.addEventListener('resize', alignPlayer);
+    }
+    const source = nativePreview ? { data: await loadMovie(movie), swfFileName: movie.slice(1) } : { url: movie };
     await player.ruffle().load({
-      url: movie,
-      allowNetworking: 'none',
+      ...source,
+      allowNetworking: location.pathname === '/original-hud' ? 'all' : 'none',
       scale: 'exactFit',
       forceScale: true,
       letterbox: 'off',
     });
+    if (nativePreview) {
+      showProgress(100);
+      // Let the completed meter paint before handing off to the game.
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      preloader.hidden = true;
+    }
   } catch (error) {
+    preloader.hidden = true;
     status.textContent = `Preview could not start: ${error.message}`;
   }
 </script>
