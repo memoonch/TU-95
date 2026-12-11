@@ -72,6 +72,35 @@ const clipInitialize = Buffer.concat([
   variable('this'), push('_lockroot', true), simple(0x4f, 0),
 ]);
 
+function installArrowAliases() {
+  const key = variable('Key');
+  const receiver = variable('this');
+  const nativePoll = 'tu95NativeIsDown';
+  const aliasMap = 'tu95ArrowAliases';
+  const poll = argument => Buffer.concat([
+    argument, push(1), receiver, push(nativePoll), simple(0x52), // CallMethod
+  ]);
+  const returnTrue = Buffer.concat([push(true), simple(0x3e)]);
+  const pollAlias = Buffer.concat([poll(variable('alias')), simple(0x3e)]);
+  const handler = Buffer.concat([
+    poll(variable('keyCode')), simple(0x12), // Try the real key first.
+    action(0x9d, u16(returnTrue.length)), returnTrue,
+    push('alias'), member(receiver, aliasMap), variable('keyCode'), simple(0x4e, 0x3c),
+    variable('alias'), simple(0x12), action(0x9d, u16(pollAlias.length)), pollAlias,
+    push(false), simple(0x3e, 0),
+  ]);
+  const functionHeader = Buffer.concat([text(''), u16(1), text('keyCode'), u16(handler.length)]);
+
+  return Buffer.concat([
+    key, push(nativePoll), member(key, 'isDown'), simple(0x4f),
+    key, push(aliasMap, '37', 65, '38', 87, '39', 68, '40', 83, 4),
+    simple(0x43, 0x4f), // InitObject, SetMember
+    // Clear the native method's read-only flag before wrapping it.
+    push(4, 0, 'isDown'), key, push(4, 'ASSetPropFlags'), simple(0x3d, 0x17),
+    key, push('isDown'), action(0x9b, functionHeader), handler, simple(0x4f),
+  ]);
+}
+
 function setupGame() {
   const original = 'nativeViewportHitTest';
   const prototype = member(variable('MovieClip'), 'prototype');
@@ -100,6 +129,7 @@ function setupGame() {
     clipInitialize.subarray(0, -1),
     prototype, push(original), member(prototype, 'hitTest'), simple(0x4f),
     prototype, push('hitTest'), func, simple(0x4f),
+    ...(originalHud ? [installArrowAliases()] : []),
     action(0x81, u16(4)), simple(0x07, 0),
   ]));
 }

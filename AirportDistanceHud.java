@@ -242,11 +242,17 @@ final class AirportDistanceHud {
 
     static void placeIndicator(ByteArrayOutputStream cockpit, int symbol, int depth, int x, int y,
                                byte[] actions) throws IOException {
+        placeIndicator(cockpit, symbol, depth, x, y, null, actions);
+    }
+
+    static void placeIndicator(ByteArrayOutputStream cockpit, int symbol, int depth, int x, int y,
+                               String name, byte[] actions) throws IOException {
         var placement = new ByteArrayOutputStream();
-        placement.write(0x86); // Character, matrix, clip actions
+        placement.write(name == null ? 0x86 : 0xa6); // Character, matrix, optional name, clip actions
         VectorAircraft.little(placement, depth, 2);
         VectorAircraft.little(placement, symbol, 2);
         placement.write(matrix(x, y));
+        if (name != null) string(placement, name);
         VectorAircraft.little(placement, 0, 2);
         VectorAircraft.little(placement, 2, 4); // EnterFrame
         VectorAircraft.little(placement, 2, 4);

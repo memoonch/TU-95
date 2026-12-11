@@ -7,15 +7,15 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 
 final class MainMenuVersion {
+    static final String INSTANCE = "mainMenuVersionBadge";
     private static final int CLIP = 3900;
     private static final int BADGE = 3901;
-    private static final int CLOSE = 3902;
     private static final int PANEL = 3903;
     private static final int DEPTH = 100;
     private static final int RIGHT = 658;
-    private static final int BADGE_Y = 419;
-    private static final int BADGE_WIDTH = 37;
-    private static final int BUTTON_HEIGHT = 18;
+    private static final int BADGE_Y = 423;
+    private static final int BADGE_WIDTH = 29;
+    private static final int BUTTON_HEIGHT = 14;
     private static final int PANEL_WIDTH = 225;
     private static final int PANEL_HEIGHT = 102;
     private static final int PANEL_Y = BADGE_Y - PANEL_HEIGHT - 5;
@@ -24,7 +24,6 @@ final class MainMenuVersion {
 
     static void write(ByteArrayOutputStream movie) throws IOException {
         writeButton(movie, BADGE, "v1.1", BADGE_WIDTH, 1);
-        writeButton(movie, CLOSE, "×", 18, 0);
         int panelWidth = PANEL_WIDTH;
         int panelHeight = PANEL_HEIGHT;
         var image = new BufferedImage(panelWidth * 3, panelHeight * 3, BufferedImage.TYPE_INT_ARGB);
@@ -65,7 +64,6 @@ final class MainMenuVersion {
         InstallAirportImage.place(clip, BADGE, 1, (RIGHT - BADGE_WIDTH) * 20, BADGE_Y * 20);
         stopFrame(clip);
         InstallAirportImage.place(clip, PANEL, 2, (RIGHT - panelWidth) * 20, PANEL_Y * 20);
-        InstallAirportImage.place(clip, CLOSE, 3, (RIGHT - 24) * 20, (PANEL_Y + 6) * 20);
         stopFrame(clip);
         VectorAircraft.tag(clip, 0, new byte[0]);
         VectorAircraft.tag(movie, 39, clip.toByteArray());
@@ -109,7 +107,7 @@ final class MainMenuVersion {
         actions.write(0x52);
         actions.write(0x17); // Discard the method result.
         actions.write(0);
-        AirportDistanceHud.placeIndicator(movie, CLIP, DEPTH, 0, 0, actions.toByteArray());
+        AirportDistanceHud.placeIndicator(movie, CLIP, DEPTH, 0, 0, INSTANCE, actions.toByteArray());
     }
 
     private static void readClipProperty(ByteArrayOutputStream actions, String property) throws IOException {
@@ -141,21 +139,19 @@ final class MainMenuVersion {
     private static void writeButton(ByteArrayOutputStream movie, int id, String label,
                                     int width, int destination) throws IOException {
         int shape = id + 20;
-        var image = new BufferedImage(width * 3, 18 * 3, BufferedImage.TYPE_INT_ARGB);
+        var image = new BufferedImage(width * 3, BUTTON_HEIGHT * 3, BufferedImage.TYPE_INT_ARGB);
         var g = graphics(image);
         try {
-            g.setColor(new Color(36, 24, 27));
-            g.fillRoundRect(1, 1, width - 2, 16, 5, 5);
-            g.setColor(RED);
-            g.drawRoundRect(1, 1, width - 2, 16, 5, 5);
+            g.setColor(new Color(28, 20, 23, 220));
+            g.fillRoundRect(1, 1, width - 2, BUTTON_HEIGHT - 2, 5, 5);
             g.setColor(INK);
-            g.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 11));
-            g.drawString(label, (width - g.getFontMetrics().stringWidth(label)) / 2, 13);
+            g.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 9));
+            g.drawString(label, (width - g.getFontMetrics().stringWidth(label)) / 2, 10);
         } finally {
             g.dispose();
         }
         InstallAirportImage.putTexture(movie, shape, id + 10, image,
-            new VectorAircraft.Bounds(0, 0, width * 20, 18 * 20));
+            new VectorAircraft.Bounds(0, 0, width * 20, BUTTON_HEIGHT * 20));
 
         var button = new ByteArrayOutputStream();
         VectorAircraft.little(button, id, 2);

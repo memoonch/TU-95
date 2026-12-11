@@ -1,6 +1,8 @@
 import com.jpexs.decompiler.flash.SWF;
 import com.jpexs.decompiler.flash.tags.DefineSpriteTag;
 import com.jpexs.decompiler.flash.tags.Tag;
+import com.jpexs.decompiler.flash.tags.base.CharacterModifier;
+import com.jpexs.decompiler.flash.tags.base.CharacterTag;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -9,6 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
+import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.HexFormat;
@@ -100,7 +103,9 @@ class OptimizeSwf {
         }
     }
 
-    private static Set<Integer> referencedCharacters(byte[] header, byte[] movie, int start,
+    private record AssetTag(int code, int characterId) {}
+
+    private static Set<AssetTag> unusedAssets(byte[] header, byte[] movie, int start,
             List<InstallAirportImage.Tag> tags, Map<Integer, byte[]> edits) throws Exception {
         var staged = new ByteArrayOutputStream();
         staged.write(movie, 0, start);
@@ -116,9 +121,33 @@ class OptimizeSwf {
         VectorAircraft.little(uncompressed, staged.size() + 8, 4);
         staged.writeTo(uncompressed);
         var swf = new SWF(new ByteArrayInputStream(uncompressed.toByteArray()), false);
-        var references = new HashSet<Integer>();
-        collectReferences(swf.getTags(), swf, references);
-        return references;
+        var assets = new HashSet<AssetTag>();
+        var dependencies = new HashMap<Integer, Set<Integer>>();
+        var live = new HashSet<Integer>();
+        for (Tag tag : swf.getTags()) {
+            int id;
+            if (tag instanceof CharacterTag definition) {
+                id = definition.getCharacterId();
+            } else if (tag instanceof CharacterModifier modifier) {
+                id = modifier.getCharacterId();
+            } else {
+                // Keep dependencies of timeline tags and exported linkage symbols.
+                // AVM1 can attach exported clips and sounds by name at runtime.
+                collectReferences(List.of(tag), swf, live);
+                continue;
+            }
+            assets.add(new AssetTag(tag.getId(), id));
+            collectReferences(List.of(tag), swf, dependencies.computeIfAbsent(id, key -> new HashSet<>()));
+        }
+
+        var queue = new ArrayDeque<>(live);
+        while (!queue.isEmpty()) {
+            for (int dependency : dependencies.getOrDefault(queue.removeFirst(), Set.of())) {
+                if (live.add(dependency)) queue.addLast(dependency);
+            }
+        }
+        assets.removeIf(asset -> live.contains(asset.characterId()));
+        return assets;
     }
 
     public static void main(String[] args) throws Exception {
@@ -137,16 +166,18 @@ class OptimizeSwf {
         var edits = new HashMap<Integer, byte[]>();
         for (var tag : tags) shareAircraftFill(tag, aliases, edits);
 
-        var references = referencedCharacters(source, movie, start, tags, edits);
+        var unused = unusedAssets(source, movie, start, tags, edits);
 
         var result = new ByteArrayOutputStream();
         result.write(movie, 0, start);
         int removed = 0;
+        int removedBitmaps = 0;
         int converted = 0;
         for (var tag : tags) {
             int id = tag.id();
-            if (isBitmap(tag.code()) && !references.contains(id)) {
+            if (unused.contains(new AssetTag(tag.code(), id))) {
                 removed++;
+                if (isBitmap(tag.code())) removedBitmaps++;
                 continue;
             }
             if (tag.code() == 32 && edits.containsKey(id)) {
@@ -182,8 +213,8 @@ class OptimizeSwf {
         } finally {
             Files.deleteIfExists(temporary);
         }
-        System.out.printf("Removed %d bitmap definitions, shared %d pose fills and compressed %d textures.%n",
-            removed, edits.size(), converted);
+        System.out.printf("Removed %d unused asset tags (%d bitmaps), shared %d pose fills and compressed %d textures.%n",
+            removed, removedBitmaps, edits.size(), converted);
         System.out.printf("%,d bytes → %,d bytes%n", source.length, packed.size());
     }
 }

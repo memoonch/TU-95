@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Map;
 import java.util.Set;
 import java.util.zip.DeflaterOutputStream;
@@ -23,9 +24,98 @@ class InstallOriginalHud {
     private static final int GAMES_BUTTON = 441;
     private static final int PAUSE_GAMES_BUTTON = 807;
     private static final int GAMES_BUTTON_ART_SOURCE = 437;
+    private static final int MAIN_MENU_FRAME = 5;
+    private static final int CAMPAIGN_ENDING_FRAME = 31;
     private static final String OTHER_GAMES_URL =
         "https://www.freeonlinegames.com/?utm_source=games&utm_medium=TU96";
     private static final int FLAP_DEMO_AIRCRAFT = 505;
+    private static final int GOLD_MEDAL_SHAPE = 1114;
+    private static final int SILVER_MEDAL_SHAPE = 1118;
+    private static final int BRONZE_MEDAL_SHAPE = 1122;
+    private static final Set<Integer> ORIGINAL_MEDAL_BITMAPS = Set.of(1113, 1117, 1121);
+    private static final int REFUELING_AIRPORT_X = 150_000;
+    // The fighter moves during the rendezvous, so use a representative refueling
+    // position to shorten the leg while keeping the runway fixed from mission start.
+    private static final int REFUELING_REFERENCE_X = 15_000;
+    private static final int REFUELING_AIRPORT_SHIFT =
+        (REFUELING_AIRPORT_X - REFUELING_REFERENCE_X) * 15 / 100;
+
+    private static void shiftRefuelingCoordinate(byte[] placement, int coordinate, int expected,
+                                                  boolean airportLoad) throws IOException {
+        var push = new ByteArrayOutputStream();
+        if (airportLoad) AirportDistanceHud.push(push, "_x", coordinate);
+        else AirportDistanceHud.push(push, coordinate);
+        byte[] original = push.toByteArray();
+        int shifted = coordinate - REFUELING_AIRPORT_SHIFT;
+        int matches = 0;
+        // Replace complete integer Push records with the same byte length so AVM1
+        // branches and clip-action lengths keep their original offsets.
+        for (int offset = 0; offset <= placement.length - original.length; offset++) {
+            int end = offset + original.length;
+            if (!Arrays.equals(placement, offset, end, original, 0, original.length)) continue;
+            for (int i = 0; i < 4; i++) placement[end - 4 + i] = (byte) (shifted >>> (8 * i));
+            matches++;
+        }
+        if (matches != expected) throw new IOException("Unexpected Level 2 coordinate count for " + coordinate);
+    }
+
+    private static InstallAirportImage.Tag moveRefuelingAirport(InstallAirportImage.Tag tag, boolean airport)
+            throws IOException {
+        byte[] placement = tag.body().clone();
+        shiftRefuelingCoordinate(placement, REFUELING_AIRPORT_X, airport ? 1 : 3, airport);
+        if (!airport) {
+            shiftRefuelingCoordinate(placement, 158_000, 3, false); // End of landing check.
+            shiftRefuelingCoordinate(placement, 130_000, 1, false); // Start of approach prompt.
+            shiftRefuelingCoordinate(placement, 131_000, 1, false); // End of approach prompt.
+        }
+        var encoded = new ByteArrayOutputStream();
+        VectorAircraft.tag(encoded, tag.code(), placement);
+        return new InstallAirportImage.Tag(tag.code(), tag.id(), placement, encoded.toByteArray());
+    }
+
+    private static byte[] lowerOtherGamesButton(byte[] original) throws IOException {
+        byte[] placement = original.clone();
+        int bit = 6 * 8; // Matrix begins after PlaceObject3 flags, depth, and character ID.
+        for (int field = 0; field < 2; field++) {
+            if (VectorAircraft.signedBits(placement, bit++, 1) != 0) {
+                bit += 5 + 2 * (VectorAircraft.signedBits(placement, bit, 5) & 31);
+            }
+        }
+        int width = VectorAircraft.signedBits(placement, bit, 5) & 31;
+        int y = bit + 5 + width;
+        int lowered = VectorAircraft.signedBits(placement, y, width) + 34 * 20;
+        if (width == 0 || lowered >= 1 << (width - 1)) {
+            throw new IOException("Unexpected main menu button translation");
+        }
+        VectorAircraft.setBits(placement, y, width, lowered);
+        return placement;
+    }
+
+    private static byte[] fitEndingGamesButton(byte[] placement) throws IOException {
+        int matrixStart = 6; // PlaceObject3 flags, depth, and character ID.
+        int bit = matrixStart * 8;
+        if (VectorAircraft.signedBits(placement, bit, 2) != 0) {
+            throw new IOException("Unexpected campaign button scale or rotation");
+        }
+        int width = VectorAircraft.signedBits(placement, bit + 2, 5) & 31;
+        int matrixEnd = matrixStart + (7 + 2 * width + 7) / 8;
+        var matrix = new VectorAircraft.Bits();
+        int scale = Math.round(.66f * 65536);
+        matrix.put(1, 1);
+        matrix.put(17, 5);
+        matrix.put(scale, 17);
+        matrix.put(scale, 17);
+        matrix.put(0, 1);
+        matrix.put(15, 5);
+        matrix.put(12 * 20, 15);
+        matrix.put(425 * 20, 15);
+
+        var result = new ByteArrayOutputStream();
+        result.write(placement, 0, matrixStart);
+        result.write(matrix.finish());
+        result.write(placement, matrixEnd, placement.length - matrixEnd);
+        return result.toByteArray();
+    }
 
     private static byte[] shrinkFlapExample(byte[] placement) throws IOException {
         int bit = 5 * 8;
@@ -218,9 +308,16 @@ class InstallOriginalHud {
         int titles = 0;
         var title = ImageIO.read(Path.of("assets/title/original-menu-hd.png").toFile());
         if (title == null) throw new IOException("Unreadable title background");
+        var medals = ImageIO.read(Path.of("assets/cockpit/campaign-medals.png").toFile());
+        if (medals == null || medals.getWidth() != 900 || medals.getHeight() != 360) {
+            throw new IOException("Expected three 300 × 360 campaign medals");
+        }
+        int medalEdits = 0;
+        int endingGamesPlacements = 0;
         int gearEdits = 0;
         int frame = 1;
         int flapExamples = 0;
+        int refuelingAirportEdits = 0;
         for (var tag : tags) {
             if (tag.code() == 34 && (tag.id() == GAMES_BUTTON || tag.id() == PAUSE_GAMES_BUTTON)) {
                 byte[] button = tag.body().clone();
@@ -248,14 +345,49 @@ class InstallOriginalHud {
             if (parkedVehicles.install(movie, tag) || backdrop.install(movie, tag) || shortcuts.install(movie, tag) || friendlyFighter.install(movie, tag)
                     || aircraft.install(movie, tag) || approvedRoll.install(movie, tag)) continue;
             int code = tag.code();
+            if (code == 35 && ORIGINAL_MEDAL_BITMAPS.contains(tag.id())) continue;
+            int medalTier = code == 2 ? switch (tag.id()) {
+                case GOLD_MEDAL_SHAPE -> 0;
+                case SILVER_MEDAL_SHAPE -> 1;
+                case BRONZE_MEDAL_SHAPE -> 2;
+                default -> -1;
+            } : -1;
+            if (medalTier >= 0) {
+                var image = medals.getSubimage(medalTier * 300 + 48, 0, 204, 360);
+                var slot = VectorAircraft.shapeBounds(tag.body());
+                // Keep the original vertical fit and compensate for the 960 × 540 stage stretch.
+                int inset = 140;
+                var fit = new VectorAircraft.Bounds(slot.left() + inset, slot.top(),
+                    slot.right() - inset, slot.bottom());
+                InstallAirportImage.putTexture(movie, tag.id(), tag.id() - 1, image, fit);
+                medalEdits++;
+                continue;
+            }
+            if ((frame == MAIN_MENU_FRAME || frame == CAMPAIGN_ENDING_FRAME)
+                    && code == 70 && (tag.body()[0] & 6) == 6
+                    && VectorAircraft.u16(tag.body(), 4) == GAMES_BUTTON) {
+                byte[] placement = frame == MAIN_MENU_FRAME ? lowerOtherGamesButton(tag.body())
+                    : fitEndingGamesButton(tag.body());
+                if (frame == CAMPAIGN_ENDING_FRAME) endingGamesPlacements++;
+                VectorAircraft.tag(movie, code, placement);
+                continue;
+            }
             if (RefuelingDirectionHud.installMissionGuidance(movie, tag, frame)) continue;
             if (code == 1) {
-                if (frame == 5) {
+                if (frame == MAIN_MENU_FRAME) {
                     MainMenuVersion.write(movie);
                     MainMenuVersion.place(movie);
                 }
-                if (frame == 6) MainMenuVersion.remove(movie);
+                if (frame == MAIN_MENU_FRAME + 1) MainMenuVersion.remove(movie);
                 frame++;
+            }
+            if (frame == RefuelingDirectionHud.REFUELING_FRAME && (code == 26 || code == 70)
+                    && (tag.body()[0] & 2) != 0) {
+                int child = VectorAircraft.u16(tag.body(), code == 26 ? 3 : 4);
+                if ((code == 26 && child == 539) || (code == 70 && child == 1011)) {
+                    tag = moveRefuelingAirport(tag, child == 539);
+                    refuelingAirportEdits++;
+                }
             }
             if (InstallAirportImage.putTerrainBehindRunways(movie, tag, frame)) continue;
             if (frame == 7 && code == 26 && (tag.body()[0] & 6) == 6
@@ -340,6 +472,9 @@ class InstallOriginalHud {
         if (gauges != 13 || radar != 8) throw new IOException("Missing original instrument definitions");
         if (scenery != 5) throw new IOException("Missing original background definitions");
         if (titles != 1) throw new IOException("Missing shared title background");
+        if (medalEdits != 3) throw new IOException("Missing original medal definitions");
+        if (endingGamesPlacements != 1) throw new IOException("Missing campaign Play Other Games button");
+        if (refuelingAirportEdits != 2) throw new IOException("Missing Level 2 airport or landing checks");
 
         var swf = new ByteArrayOutputStream();
         swf.write(source, 0, 4);

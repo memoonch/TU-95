@@ -15,7 +15,7 @@ final class RefuelingDirectionHud {
     private static final int RADAR_CONTACT = 3182;
     private static final int LEGACY_CONTACT = 215;
     private static final int LEGACY_CONTACT_DEPTH = 57;
-    private static final int REFUELING_FRAME = 22;
+    static final int REFUELING_FRAME = 22;
     private static final int LEGACY_FIGHTER_ART = 3183;
     private static final int LEGACY_FIGHTER = 1052;
     private static final int CENTER_X = 335;
